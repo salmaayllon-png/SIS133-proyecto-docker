@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Organizador de Tareas</title>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f1f5f9;
+            margin: 0;
+            padding: 25px;
+        }
+
+        .contenedor {
+            max-width: 900px;
+            margin: auto;
+            background: white;
+            padding: 25px;
+            border-radius: 12px;
+        }
+
+        h1 {
+            text-align: center;
+            color: #12304a;
+        }
+
+        input, textarea, select, button {
+            width: 100%;
+            padding: 10px;
+            margin: 7px 0;
+            box-sizing: border-box;
+        }
+
+        button {
+            background: #087e8b;
+            color: white;
+            border: none;
+            cursor: pointer;
+            border-radius: 5px;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 20px;
+        }
+
+        th, td {
+            border: 1px solid #ddd;
+            padding: 10px;
+            text-align: left;
+        }
+
+        th {
+            background: #12304a;
+            color: white;
+        }
+
+        #aviso { color: #b00020; min-height: 1.4em; }
+
+        .acciones button {
+            margin: 3px 0;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="contenedor">
+
+    <h1>Organizador de Tareas Universitarias</h1>
+
+    <h2>Registrar tarea</h2>
+
+    <form id="formulario">
+
+        <input type="text" id="titulo" maxlength="150"
+               placeholder="Título de la tarea" required>
+
+        <textarea id="descripcion"
+                  placeholder="Descripción"></textarea>
+
+        <input type="date" id="fecha_entrega" required>
+
+        <select id="materia_id" required></select>
+
+        <select id="estado">
+            <option value="pendiente">Pendiente</option>
+            <option value="en_progreso">En progreso</option>
+            <option value="hecha">Hecha</option>
+        </select>
+
+        <button type="submit" id="guardar">Guardar tarea</button>
+        <button type="button" id="cancelar" hidden>Cancelar edición</button>
+
+    </form>
+
+    <p id="aviso"></p>
+
+    <h2>Mis tareas</h2>
+
+    <table>
+        <thead>
+            <tr>
+                <th>Título</th>
+                <th>Descripción</th>
+                <th>Fecha</th>
+                <th>Materia</th>
+                <th>Estado</th>
+                <th>Acciones</th>
+            </tr>
+        </thead>
+
+        <tbody id="lista"></tbody>
+    </table>
+
+</div>
+
+<script>
+  // Direccion del backend: el mismo equipo, puerto 5000
+  const API = "http://" + (location.hostname || "localhost") + ":5000/api";
+  const campos = ["titulo", "descripcion", "fecha_entrega", "materia_id", "estado"];
+  const $ = (id) => document.getElementById(id);
+  let editando = null;  // id de la tarea que se edita (null = tarea nueva)
+
+  // Llama a la API y devuelve la respuesta como objeto
+  async function pedir(ruta, metodo = "GET", cuerpo) {
+    const opciones = { method: metodo };
+    if (cuerpo) {
+      opciones.headers = { "Content-Type": "application/json" };
+      opciones.body = JSON.stringify(cuerpo);
+    }
+    const r = await fetch(API + ruta, opciones);
+    if (!r.ok) throw new Error("El servidor respondió " + r.status);
+    return r.json();
+  }
+
+  function limpiar() {
+    editando = null;
+    $("formulario").reset();
+    $("guardar").textContent = "Guardar tarea";
+    $("cancelar").hidden = true;
+  }
+
+  function boton(texto, accion) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = texto;
+    b.onclick = accion;
+    return b;
+  }
+
+  async function cargarMaterias() {
+    const materias = await pedir("/materias");
+    $("materia_id").replaceChildren(...materias.map(m => new Option(m.nombre, m.id)));
+  }
+
+  async function cargarTareas() {
+    const tareas = await pedir("/tareas");
+    $("lista").replaceChildren(...tareas.map(t => {
+      const fila = document.createElement("tr");
+      for (const valor of [t.titulo, t.descripcion, t.fecha_entrega, t.materia_nombre, t.estado.replace("_", " ")]) {
+        fila.insertCell().textContent = valor || "";  // textContent evita inyectar HTML
+      }
+      const acciones = fila.insertCell();
+      acciones.className = "acciones";
+      acciones.append(
+        boton("Editar", () => {
+          editando = t.id;
+          campos.forEach(c => $(c).value = t[c] ?? "");
+          $("guardar").textContent = "Guardar cambios";
+          $("cancelar").hidden = false;
+          $("titulo").focus();
+        }),
+        boton("Borrar", () => ejecutar(async () => {
+          if (!confirm("¿Borrar la tarea " + t.titulo + "?")) return;
+          await pedir("/tareas/" + t.id, "DELETE");
+          if (editando === t.id) limpiar();
+          await cargarTareas();
+        }))
+      );
+      return fila;
+    }));
+  }
+
+  // Muestra el error en pantalla si algo falla
+  async function ejecutar(accion) {
+    $("aviso").textContent = "";
+    try { await accion(); }
+    catch (e) { $("aviso").textContent = "Error: " + e.message; }
+  }
+
+  $("formulario").onsubmit = (evento) => {
+    evento.preventDefault();
+    ejecutar(async () => {
+      const tarea = Object.fromEntries(campos.map(c => [c, $(c).value]));
+      if (editando) await pedir("/tareas/" + editando, "PUT", tarea);
+      else await pedir("/tareas", "POST", tarea);
+      limpiar();
+      await cargarTareas();
+    });
+  };
+  $("cancelar").onclick = limpiar;
+
+  ejecutar(async () => { await cargarMaterias(); await cargarTareas(); });
+</script>
+</body>
+</html>

@@ -1,0 +1,49 @@
+# Organizador de Tareas Universitarias - desarrollo local (construye las imagenes)
+services:
+  db:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: organizador
+      MYSQL_USER: app
+      MYSQL_PASSWORD: app123
+    volumes:
+      - db_data:/var/lib/mysql
+      # init.sql solo se ejecuta la primera vez (volumen vacio)
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      # 127.0.0.1 obliga a usar la red: asi no da "listo" mientras aun se carga init.sql
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot123"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  backend:
+    build: ./backend
+    environment:
+      MYSQL_HOST: db
+      MYSQL_DATABASE: organizador
+      MYSQL_USER: app
+      MYSQL_PASSWORD: app123
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - backend
+
+  adminer:
+    image: adminer
+    ports:
+      - "8081:8080"
+    depends_on:
+      - db
+
+volumes:
+  db_data:
